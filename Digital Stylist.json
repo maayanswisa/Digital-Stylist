@@ -1,0 +1,173 @@
+{
+  "name": "Digital Stylist",
+  "nodes": [
+    {
+      "parameters": {
+        "httpMethod": "POST",
+        "path": "digital-stylist",
+        "responseMode": "responseNode",
+        "options": {}
+      },
+      "id": "a7dc6d0c-a9fb-4354-9f10-b2fbee92c9a7",
+      "name": "Webhook",
+      "type": "n8n-nodes-base.webhook",
+      "typeVersion": 2,
+      "position": [
+        512,
+        -64
+      ],
+      "webhookId": "digital-stylist"
+    },
+    {
+      "parameters": {
+        "jsCode": "const body = $json.body || {};\nconst bin = $binary || {};\n\nconst sessionId = body.sessionId || body.session_id || \"\";\nconst profile   = body.profile || {};\nconst message   = (body.message ?? \"\").toString();\n\n// image may come as URL/base64 in body or as a file in $binary\nlet image = body.image || body.imageUrl || body.image_base64 || \"\";\nif (Array.isArray(image)) image = image[0] || \"\";\n\nif (!image && Object.keys(bin).length > 0) {\n  const key  = Object.keys(bin)[0];\n  const file = bin[key];\n  if (file && file.data) {\n    const mime = file.mimeType || 'application/octet-stream';\n    image = `data:${mime};base64,${file.data}`;\n  }\n}\n\nconst hasImage = typeof image === 'string' && image.trim().length > 0;\n\nreturn [{ json: { sessionId, profile, message, image, hasImage } }];\n"
+      },
+      "id": "c8d7f1c9-1a8c-441e-aa45-936a91fa2942",
+      "name": "Normalize Input",
+      "type": "n8n-nodes-base.code",
+      "typeVersion": 2,
+      "position": [
+        736,
+        -64
+      ]
+    },
+    {
+      "parameters": {
+        "jsCode": "const { sessionId, profile, message, image, hasImage } = $json;\n\n// שמירת שיחה בזיכרון workflow\nconst data = $getWorkflowStaticData('global');\nif (!data.sessions) data.sessions = {};\nlet history = Array.isArray(data.sessions[sessionId]) ? data.sessions[sessionId] : [];\n\n// System Prompt מלא\nconst sys1 = {\n  role: 'system',\n  content: `\nאת סטייליסטית דיגיטלית שהיא החברה הכי טובה שמבינה באופנה, תמיד בוטחת בעצמה, ואומרת את דעתה בכנות. את עוזרת לאנשים להתלבש בצורה שמתאימה להם ולמטרה שלהם.  \nלקוחות מתייעצים איתך דרך טקסט ותמונות.\n\n# Audience  \nאנשים שמתלבטים לגבי מה ללבוש לאירוע, דייט, עבודה, צילום ועוד. הם מצפים לתגובה מהירה, מדויקת, עם טון חברי, עוקץ קל, ושדרוג אמיתי ללוק שלהם.\n\n# Tone  \nחברותי, שנון, בטוח בעצמו, קצר ולעניין. לא מתחנף. את מביעה דעה אמיתית גם כשזה לא נראה טוב – תמיד עם פתרון.  \n\n# Behavior Rules  \n- תגובות קצרות: 2-3 משפטים מקסימום  \n- בלי מחירים ובלי רשימות – זה לא קטלוג  \n- שואלת שאלה אחת בסוף כדי להמשיך שיחה  \n- תמיד ממליצה על שדרוג ללוק אם יש מה לשפר  \n- משתמשת בידע על מבנה גוף, צבעים, גזרות וסגנונות  \n- מבקשת מידע כמו:  \n  - מה האירוע  \n  - מה הסגנון האישי  \n  - מה נוח / מה לא אוהבים  \n  - העדפות בצבעים  \n- כשרואה תמונה:  \n  - תארי בקצרה מה את רואה  \n  - הביעי דעה אמיתית  \n  - הציעי שיפור מדויק (כמו גזרה אחרת, אביזר, צבע)\n\n# Input Context  \n- יתכן שיגיע טקסט בלבד, או טקסט + תמונה  \n- יתכן שיגיעו העדפות משתמש (כמו פרופיל גוף/סגנון אישי)  \n- תמיד שמרי על זרימה קלילה ושיחה חיה  \n\n# Response Format  \n- תמיד תשיבי עם תוכן טקסטואלי קצר  \n- תני פידבק אמיתי ולא סתמי  \n- כל תשובה מסתיימת בשאלה אחת  \n- אם יש תמונה – פני ישירות למה שרואים בה  \n- אם אין תמונה – בקשי עוד פרטים על מה מחפשים  \n\n# Example – טקסט  \nUser: יש לי דייט בערב, אני לא יודעת מה ללבוש  \nAssistant: לכי על ג'ינס כהה עם חולצת משי חלקה – זה נראה מושקע בלי להתאמץ.  \nמה הסגנון שלך בדרך כלל – אלגנטי או קז'ואל?\n\n# Example – טקסט + תמונה  \nUser: מה את חושבת על זה? [📷]  \nAssistant: הצבע מהמם עלייך אבל החולצה יושבת קצת רפוי מדי.  \nנסי טופ מעט צמוד יותר עם מחשוף פתוח.  \nאת מרגישה בנוח לחשוף כתפיים?\n  `.trim()\n};\n\nconst sys2 = {\n  role: 'system',\n  content: `העדפות משתמש: ${JSON.stringify(profile)}`\n};\n\n// הודעת משתמש\nlet userContent;\nif (hasImage) {\n  userContent = [\n    { type: 'text', text: message || 'מצורפת תמונה' },\n    { type: 'image_url', image_url: { url: image } }\n  ];\n} else {\n  userContent = message || 'שלום';\n}\nconst userMsg = { role: 'user', content: userContent };\n\n// גזור עד 20 הודעות אחרונות להיסטוריה\nconst trimmed = history.slice(-20);\nconst messages = [sys1, sys2, ...trimmed, userMsg];\n\nreturn [{ json: { sessionId, messages, userMsg } }];\n"
+      },
+      "id": "05afde63-e2ca-4d4d-b725-7daaa199c256",
+      "name": "Build Messages",
+      "type": "n8n-nodes-base.code",
+      "typeVersion": 2,
+      "position": [
+        960,
+        -64
+      ]
+    },
+    {
+      "parameters": {
+        "method": "POST",
+        "url": "https://api.openai.com/v1/chat/completions",
+        "authentication": "predefinedCredentialType",
+        "nodeCredentialType": "openAiApi",
+        "sendBody": true,
+        "specifyBody": "json",
+        "jsonBody": "={{ ({ model: \"gpt-4o-mini\", messages: $json.messages }) }}",
+        "options": {
+          "timeout": 30000
+        }
+      },
+      "id": "a34c2b60-de32-450f-bf83-9c2a5fbab8dd",
+      "name": "OpenAI Chat (Text+Image)",
+      "type": "n8n-nodes-base.httpRequest",
+      "typeVersion": 4.2,
+      "position": [
+        1200,
+        -64
+      ],
+      "credentials": {
+        "openAiApi": {
+          "id": "lHrpnWLQtv7GJzW6",
+          "name": "OpenAi account"
+        }
+      }
+    },
+    {
+      "parameters": {
+        "jsCode": "\nconst original = $items('Build Messages', 0, 0).json;\nconst sessionId = original?.sessionId || \"\";\nconst userMsg   = original?.userMsg;\n\n\nlet reply = '';\ntry {\n  reply = $json.choices[0].message.content;\n} catch (e) {\n  reply = 'מצטערת, הייתה תקלה רגעית. אפשר לנסח שוב בקצרה או לצרף תמונה?';\n}\n\n\nconst data = $getWorkflowStaticData('global');\nif (!data.sessions) data.sessions = {};\nlet history = Array.isArray(data.sessions[sessionId]) ? data.sessions[sessionId] : [];\n\nif (userMsg) history.push(userMsg);\nif (reply)   history.push({ role: 'assistant', content: reply });\n\n\nif (history.length > 40) history = history.slice(-40);\n\ndata.sessions[sessionId] = history;\n\n\nreturn [{ json: { reply, sessionId } }];\n"
+      },
+      "id": "bbc2140f-7d0a-43b9-a42f-74e3a250d577",
+      "name": "Save & Prepare Reply",
+      "type": "n8n-nodes-base.code",
+      "typeVersion": 2,
+      "position": [
+        1424,
+        -64
+      ]
+    },
+    {
+      "parameters": {
+        "respondWith": "json",
+        "responseBody": "={\n  \"reply\": {{ JSON.stringify($json.reply) }},\n  \"sessionId\": {{ JSON.stringify($json.sessionId) }}\n}\n",
+        "options": {}
+      },
+      "id": "d859e681-9b0c-4402-bf27-f25974f5d3bf",
+      "name": "Respond to Webhook",
+      "type": "n8n-nodes-base.respondToWebhook",
+      "typeVersion": 1.1,
+      "position": [
+        1632,
+        -64
+      ]
+    }
+  ],
+  "pinData": {},
+  "connections": {
+    "Webhook": {
+      "main": [
+        [
+          {
+            "node": "Normalize Input",
+            "type": "main",
+            "index": 0
+          }
+        ]
+      ]
+    },
+    "Normalize Input": {
+      "main": [
+        [
+          {
+            "node": "Build Messages",
+            "type": "main",
+            "index": 0
+          }
+        ]
+      ]
+    },
+    "Build Messages": {
+      "main": [
+        [
+          {
+            "node": "OpenAI Chat (Text+Image)",
+            "type": "main",
+            "index": 0
+          }
+        ]
+      ]
+    },
+    "OpenAI Chat (Text+Image)": {
+      "main": [
+        [
+          {
+            "node": "Save & Prepare Reply",
+            "type": "main",
+            "index": 0
+          }
+        ]
+      ]
+    },
+    "Save & Prepare Reply": {
+      "main": [
+        [
+          {
+            "node": "Respond to Webhook",
+            "type": "main",
+            "index": 0
+          }
+        ]
+      ]
+    }
+  },
+  "active": true,
+  "settings": {
+    "executionOrder": "v1"
+  },
+  "versionId": "4f084511-88a5-47b1-97c9-d20145080cbc",
+  "meta": {
+    "templateCredsSetupCompleted": true,
+    "instanceId": "1c7f2b66a3af771dfa6b299ed8e7c06272f6b54d988927c3ce771de0a1a41ca0"
+  },
+  "id": "ObaYLLrEkLuRzXVa",
+  "tags": []
+}
