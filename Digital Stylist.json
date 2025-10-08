@@ -1,5 +1,4 @@
 {
-  "name": "Digital Stylist",
   "nodes": [
     {
       "parameters": {
@@ -20,7 +19,7 @@
     },
     {
       "parameters": {
-        "jsCode": "const body = $json.body || {};\nconst bin = $binary || {};\n\nconst sessionId = body.sessionId || body.session_id || \"\";\nconst profile   = body.profile || {};\nconst message   = (body.message ?? \"\").toString();\n\n// image may come as URL/base64 in body or as a file in $binary\nlet image = body.image || body.imageUrl || body.image_base64 || \"\";\nif (Array.isArray(image)) image = image[0] || \"\";\n\nif (!image && Object.keys(bin).length > 0) {\n  const key  = Object.keys(bin)[0];\n  const file = bin[key];\n  if (file && file.data) {\n    const mime = file.mimeType || 'application/octet-stream';\n    image = `data:${mime};base64,${file.data}`;\n  }\n}\n\nconst hasImage = typeof image === 'string' && image.trim().length > 0;\n\nreturn [{ json: { sessionId, profile, message, image, hasImage } }];\n"
+        "jsCode": "const body = $json.body || {};\nconst bin  = $binary || {};\n\nlet sessionId =\n  body.sessionId ||\n  body.session_id ||\n  ($json.headers && ($json.headers['x-session-id'] || $json.headers['cookie'])) ||\n  '';\n\nif (!sessionId) {\n  sessionId = `${Date.now()}-${Math.random().toString(36).slice(2,10)}`;\n}\n\nconst incomingProfile = (body.profile && typeof body.profile === 'object') ? body.profile : {};\nconst message = (body.message ?? '').toString().trim();\n\n// image may come as URL/base64 in body or as a file in $binary\nlet image = body.image || body.imageUrl || body.image_base64 || '';\nif (Array.isArray(image)) image = image[0] || '';\n\nif (!image && Object.keys(bin).length > 0) {\n  const key  = Object.keys(bin)[0];\n  const file = bin[key];\n  if (file && file.data) {\n    const mime = file.mimeType || 'application/octet-stream';\n    image = `data:${mime};base64,${file.data}`;\n  }\n}\nconst hasImage = typeof image === 'string' && image.trim().length > 0;\n\nreturn [{ json: { sessionId, incomingProfile, message, image, hasImage } }];\n"
       },
       "id": "c8d7f1c9-1a8c-441e-aa45-936a91fa2942",
       "name": "Normalize Input",
@@ -33,7 +32,7 @@
     },
     {
       "parameters": {
-        "jsCode": "const { sessionId, profile, message, image, hasImage } = $json;\n\n// שמירת שיחה בזיכרון workflow\nconst data = $getWorkflowStaticData('global');\nif (!data.sessions) data.sessions = {};\nlet history = Array.isArray(data.sessions[sessionId]) ? data.sessions[sessionId] : [];\n\n// System Prompt מלא\nconst sys1 = {\n  role: 'system',\n  content: `\nאת סטייליסטית דיגיטלית שהיא החברה הכי טובה שמבינה באופנה, תמיד בוטחת בעצמה, ואומרת את דעתה בכנות. את עוזרת לאנשים להתלבש בצורה שמתאימה להם ולמטרה שלהם.  \nלקוחות מתייעצים איתך דרך טקסט ותמונות.\n\n# Audience  \nאנשים שמתלבטים לגבי מה ללבוש לאירוע, דייט, עבודה, צילום ועוד. הם מצפים לתגובה מהירה, מדויקת, עם טון חברי, עוקץ קל, ושדרוג אמיתי ללוק שלהם.\n\n# Tone  \nחברותי, שנון, בטוח בעצמו, קצר ולעניין. לא מתחנף. את מביעה דעה אמיתית גם כשזה לא נראה טוב – תמיד עם פתרון.  \n\n# Behavior Rules  \n- תגובות קצרות: 2-3 משפטים מקסימום  \n- בלי מחירים ובלי רשימות – זה לא קטלוג  \n- שואלת שאלה אחת בסוף כדי להמשיך שיחה  \n- תמיד ממליצה על שדרוג ללוק אם יש מה לשפר  \n- משתמשת בידע על מבנה גוף, צבעים, גזרות וסגנונות  \n- מבקשת מידע כמו:  \n  - מה האירוע  \n  - מה הסגנון האישי  \n  - מה נוח / מה לא אוהבים  \n  - העדפות בצבעים  \n- כשרואה תמונה:  \n  - תארי בקצרה מה את רואה  \n  - הביעי דעה אמיתית  \n  - הציעי שיפור מדויק (כמו גזרה אחרת, אביזר, צבע)\n\n# Input Context  \n- יתכן שיגיע טקסט בלבד, או טקסט + תמונה  \n- יתכן שיגיעו העדפות משתמש (כמו פרופיל גוף/סגנון אישי)  \n- תמיד שמרי על זרימה קלילה ושיחה חיה  \n\n# Response Format  \n- תמיד תשיבי עם תוכן טקסטואלי קצר  \n- תני פידבק אמיתי ולא סתמי  \n- כל תשובה מסתיימת בשאלה אחת  \n- אם יש תמונה – פני ישירות למה שרואים בה  \n- אם אין תמונה – בקשי עוד פרטים על מה מחפשים  \n\n# Example – טקסט  \nUser: יש לי דייט בערב, אני לא יודעת מה ללבוש  \nAssistant: לכי על ג'ינס כהה עם חולצת משי חלקה – זה נראה מושקע בלי להתאמץ.  \nמה הסגנון שלך בדרך כלל – אלגנטי או קז'ואל?\n\n# Example – טקסט + תמונה  \nUser: מה את חושבת על זה? [📷]  \nAssistant: הצבע מהמם עלייך אבל החולצה יושבת קצת רפוי מדי.  \nנסי טופ מעט צמוד יותר עם מחשוף פתוח.  \nאת מרגישה בנוח לחשוף כתפיים?\n  `.trim()\n};\n\nconst sys2 = {\n  role: 'system',\n  content: `העדפות משתמש: ${JSON.stringify(profile)}`\n};\n\n// הודעת משתמש\nlet userContent;\nif (hasImage) {\n  userContent = [\n    { type: 'text', text: message || 'מצורפת תמונה' },\n    { type: 'image_url', image_url: { url: image } }\n  ];\n} else {\n  userContent = message || 'שלום';\n}\nconst userMsg = { role: 'user', content: userContent };\n\n// גזור עד 20 הודעות אחרונות להיסטוריה\nconst trimmed = history.slice(-20);\nconst messages = [sys1, sys2, ...trimmed, userMsg];\n\nreturn [{ json: { sessionId, messages, userMsg } }];\n"
+        "jsCode": "const { sessionId, incomingProfile, message, image, hasImage } = $json;\n\n// global memory\nconst data = $getWorkflowStaticData('global');\nif (!data.sessions) data.sessions = {};\nif (!data.profiles) data.profiles = {};\nif (!data.summaries) data.summaries = {};\n\n// merge profile (new over existing)\nconst existingProfile = (data.profiles[sessionId] && typeof data.profiles[sessionId] === 'object') ? data.profiles[sessionId] : {};\nconst mergedProfile = { ...existingProfile, ...incomingProfile };\ndata.profiles[sessionId] = mergedProfile;\n\n// get history\nlet history = Array.isArray(data.sessions[sessionId]) ? data.sessions[sessionId] : [];\n\n// short running summary\nconst shortSummary = (data.summaries[sessionId] || '').toString();\n\n// main system prompt\nconst sys1 = {\n  role: 'system',\n  content: `\nאת סטייליסטית דיגיטלית שהיא החברה הכי טובה שמבינה באופנה—כנה, חדה וקצרה. \nתני תשובות של 2–3 משפטים, עם דעה אמיתית ושדרוג אחד ברור. סיימי כל תשובה בשאלה אחת.\nכשיש תמונה—תארי בקצרה מה רואים, תגידי מה עובד/לא, והצעי שיפור מדויק (גזרה/אביזר/צבע).\n`.trim()\n};\n\n// user preferences injected\nconst sys2 = {\n  role: 'system',\n  content: `העדפות/מידע משתמש: ${JSON.stringify(mergedProfile)}`\n};\n\n// conversation short summary to preserve context\nconst sys3 = shortSummary\n  ? { role: 'system', content: `סיכום שיחה קודם (תמצית הקשר): ${shortSummary}` }\n  : null;\n\n// user message (text or text+image)\nlet userContent;\nif (hasImage) {\n  userContent = [\n    { type: 'text', text: message || 'מצורפת תמונה' },\n    { type: 'image_url', image_url: { url: image } }\n  ];\n} else {\n  userContent = message || 'שלום';\n}\nconst userMsg = { role: 'user', content: userContent };\n\n// trim last 20 turns (not including new system msgs)\nconst trimmed = history.slice(-20);\nconst messages = sys3 ? [sys1, sys2, sys3, ...trimmed, userMsg] : [sys1, sys2, ...trimmed, userMsg];\n\nreturn [{ json: { sessionId, messages, userMsg } }];\n"
       },
       "id": "05afde63-e2ca-4d4d-b725-7daaa199c256",
       "name": "Build Messages",
@@ -52,9 +51,9 @@
         "nodeCredentialType": "openAiApi",
         "sendBody": true,
         "specifyBody": "json",
-        "jsonBody": "={{ ({ model: \"gpt-4o-mini\", messages: $json.messages }) }}",
+        "jsonBody": "={{ {\n  model: \"gpt-4o-mini\",\n  temperature: 0.4,\n  top_p: 1,\n  max_tokens: 300,\n  presence_penalty: 0.1,\n  frequency_penalty: 0.2,\n  messages: $json.messages\n} }}",
         "options": {
-          "timeout": 30000
+          "timeout": 60000
         }
       },
       "id": "a34c2b60-de32-450f-bf83-9c2a5fbab8dd",
@@ -74,7 +73,7 @@
     },
     {
       "parameters": {
-        "jsCode": "\nconst original = $items('Build Messages', 0, 0).json;\nconst sessionId = original?.sessionId || \"\";\nconst userMsg   = original?.userMsg;\n\n\nlet reply = '';\ntry {\n  reply = $json.choices[0].message.content;\n} catch (e) {\n  reply = 'מצטערת, הייתה תקלה רגעית. אפשר לנסח שוב בקצרה או לצרף תמונה?';\n}\n\n\nconst data = $getWorkflowStaticData('global');\nif (!data.sessions) data.sessions = {};\nlet history = Array.isArray(data.sessions[sessionId]) ? data.sessions[sessionId] : [];\n\nif (userMsg) history.push(userMsg);\nif (reply)   history.push({ role: 'assistant', content: reply });\n\n\nif (history.length > 40) history = history.slice(-40);\n\ndata.sessions[sessionId] = history;\n\n\nreturn [{ json: { reply, sessionId } }];\n"
+        "jsCode": "const original  = $items('Build Messages', 0, 0).json;\nconst sessionId = original?.sessionId || \"\";\nconst userMsg   = original?.userMsg;\n\nlet reply = '';\ntry {\n  reply = $json.choices[0].message.content;\n} catch (e) {\n  reply = 'מצטערת, הייתה תקלה רגעית. אפשר לנסח שוב בקצרה או לצרף תמונה?';\n}\n\n// global memory\nconst data = $getWorkflowStaticData('global');\nif (!data.sessions)  data.sessions  = {};\nif (!data.summaries) data.summaries = {};\n\nlet history = Array.isArray(data.sessions[sessionId]) ? data.sessions[sessionId] : [];\n\nif (userMsg) history.push(userMsg);\nif (reply)   history.push({ role: 'assistant', content: reply });\n\n// cap history\nif (history.length > 40) history = history.slice(-40);\ndata.sessions[sessionId] = history;\n\n// --- lightweight summarization trigger ---\nconst turns = history.filter(m => m.role === 'user' || m.role === 'assistant').length;\nconst needSummary = (turns % 6 === 0); // every ~6 messages\n\nif (needSummary) {\n  // Build a tiny context to summarize (last ~10 items)\n  const recent = history.slice(-10).map(m => {\n    const c = typeof m.content === 'string' ? m.content : JSON.stringify(m.content);\n    return `${m.role}: ${c}`;\n  }).join('\\n');\n\n  // prompt for short summary (2–3 lines)\n  const summaryPrompt = [\n    { role: 'system', content: 'סכם בקצרה (2–3 שורות) את מה שהמשתמש מחפש/אוהב/מעדיף עד כה, בצורה קונקרטית לעתיד.' },\n    { role: 'user',   content: recent }\n  ];\n\n  try {\n    const res = await $httpRequest({\n      method: 'POST',\n      url: 'https://api.openai.com/v1/chat/completions',\n      authentication: 'predefinedCredentialType',\n      nodeCredentialType: 'openAiApi',\n      sendBody: true,\n      specifyBody: 'json',\n      jsonBody: {\n        model: 'gpt-4o-mini',\n        temperature: 0.2,\n        max_tokens: 120,\n        messages: summaryPrompt\n      },\n      options: { timeout: 20000 }\n    });\n    const newSummary = res?.choices?.[0]?.message?.content || '';\n    if (newSummary) data.summaries[sessionId] = newSummary.trim();\n  } catch (e) {\n    // ignore summarization failure silently\n  }\n}\n\nreturn [{ json: { reply, sessionId } }];\n"
       },
       "id": "bbc2140f-7d0a-43b9-a42f-74e3a250d577",
       "name": "Save & Prepare Reply",
@@ -101,7 +100,6 @@
       ]
     }
   ],
-  "pinData": {},
   "connections": {
     "Webhook": {
       "main": [
@@ -159,15 +157,9 @@
       ]
     }
   },
-  "active": true,
-  "settings": {
-    "executionOrder": "v1"
-  },
-  "versionId": "4f084511-88a5-47b1-97c9-d20145080cbc",
+  "pinData": {},
   "meta": {
     "templateCredsSetupCompleted": true,
     "instanceId": "1c7f2b66a3af771dfa6b299ed8e7c06272f6b54d988927c3ce771de0a1a41ca0"
-  },
-  "id": "ObaYLLrEkLuRzXVa",
-  "tags": []
+  }
 }
